@@ -506,7 +506,6 @@ type RunbookNextOut struct {
 	api.RunNext
 	Runs  []RunsItem `json:"runs,omitempty"`
 	Stale bool       `json:"stale,omitempty"`
-	Note  string     `json:"note,omitempty"`
 }
 
 // RunbookNext asks gears-api what the agent does now on a run (it needs no
@@ -575,7 +574,8 @@ func RunbookNext(c Ctx, in RunbookNextIn) (*RunbookNextOut, error) {
 func cachedNext(r *api.Run, apiErr error) *RunbookNextOut {
 	it := runsItem(*r)
 	out := &RunbookNextOut{RunNext: api.RunNext{RunID: r.ID, Runbook: r.Runbook, Status: r.Status, Card: r.CardKey, Owner: it.Owner, Version: r.Version,
-		Done: it.Done, Total: it.Total, Progress: it.Progress}, Stale: true, Note: "gears-api did not answer (" + apiErr.Error() + "); this is the local cache"}
+		Done: it.Done, Total: it.Total, Progress: it.Progress,
+		Note: "gears-api did not answer (" + apiErr.Error() + "); this is the local cache"}, Stale: true}
 	if r.Status != "running" {
 		out.Finished = true
 		out.Message = fmt.Sprintf("Run %s is %s: nothing more to do on it.", r.ID, r.Status)

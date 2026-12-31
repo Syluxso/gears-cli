@@ -115,7 +115,11 @@ func importArchio(p *project.Project) ([]Change, error) {
 		case isNew:
 			id, file, action = project.NewID(), ArchioName(s.Project, s.Slug), "adopted"
 		case have == h:
-			// In step. Put the copy back if it is gone.
+			// In step. An older gears knew no shape for it and said so: clear
+			// that. Put the copy back if it is gone.
+			if _, err := db.Exec(`UPDATE artifacts SET shape_ok = 1, shape_errors = '' WHERE id = ? AND shape_ok = 0`, id); err != nil {
+				return nil, err
+			}
 			if _, err := os.Stat(filepath.Join(p.ArtifactsDir(), file)); err == nil {
 				if err := setSeen(db, key, seen, h); err != nil {
 					return nil, err

@@ -115,6 +115,10 @@ func StopHook(c Ctx, in StopHookIn, timeout time.Duration) (out *StopHookOut, wh
 		version = run.Version
 	}
 	cur := StopHookState{RunID: next.RunID, StepID: next.Step.ID, Version: version, At: time.Now().UTC()}
+	if r := next.Step.Review; r != nil {
+		// The version stands still in the fix loop: the turn is the progress.
+		cur.StepID = fmt.Sprintf("%s:%s.%d", cur.StepID, r.Phase, r.Round)
+	}
 	states := readHookStates(c)
 	if prev, ok := states[in.SessionID]; ok && in.StopHookActive && in.SessionID != "" &&
 		prev.RunID == cur.RunID && prev.StepID == cur.StepID && prev.Version == cur.Version {

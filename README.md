@@ -284,6 +284,14 @@ exits when the run needs this agent, printing the step and what to do:
 `runbook_step_complete` and `runbook_step_skip` answer with `next`, what to
 do now, exactly as `runbook_next` gives it (GRS-142).
 
+### Reviews that take findings (GRS-140)
+
+On a review step with `maxRounds` (the `ticket-to-merged` line) the reviewer
+sends what must change with `runbook_review {run, findings}`
+(`gears runbook review <run> --findings "..."`), and the run goes back to the
+developer, who fixes it on the same pull request and answers with `fixed`. A
+clean review completes the step. When the rounds are used up, a person decides.
+
 ### Run owner and the Stop hook (GRS-91, GRS-92, GRS-93)
 
 Each run has an **owner**: an agent label, the one that started it until

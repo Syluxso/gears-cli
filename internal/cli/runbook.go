@@ -475,6 +475,43 @@ may claim; the move is on the run's timeline as run.claimed (from, to).
 	},
 }
 
+var runbookReviewIn verbs.RunbookReviewIn
+
+var runbookReviewCmd = &cobra.Command{
+	Use:   "review [run]",
+	Short: "Send review findings to the developer, or say they are fixed (GRS-140)",
+	Long: `One turn of a review step that takes findings (the ticket-to-merged line).
+The reviewer sends --findings and the run goes back to the developer; the
+developer fixes them on the same pull request and answers with --fixed. A
+clean review completes the step instead. After the step's rounds are used up,
+a person decides. [run] is the run id; without it, the one running run you own.`,
+	Args: cobra.MaximumNArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		c, err := ctx()
+		if err != nil {
+			return err
+		}
+		in := runbookReviewIn
+		if len(args) > 0 {
+			in.Run = args[0]
+		}
+		out, err := verbs.RunbookReview(c, in)
+		if err != nil {
+			return err
+		}
+		if emit(out) {
+			return nil
+		}
+		fmt.Printf("now waiting on %s: %s\n", out.WaitingOn, out.Instructions)
+		return nil
+	},
+}
+
+func init() {
+	runbookReviewCmd.Flags().StringVar(&runbookReviewIn.Findings, "findings", "", "the reviewer: what must change")
+	runbookReviewCmd.Flags().StringVar(&runbookReviewIn.Fixed, "fixed", "", "the developer: what was changed for the findings")
+}
+
 var runbookNextCmd = &cobra.Command{
 	Use:   "next [run]",
 	Short: "What to do now on a run: the current step, who it waits on, instructions (GRS-87)",
@@ -889,7 +926,7 @@ func init() {
 
 	runbookStepCmd.AddCommand(runbookStepAddCmd, runbookStepUpdateCmd, runbookStepRemoveCmd, runbookStepMoveCmd)
 	runbookCmd.AddCommand(runbookNewCmd, runbookCopyCmd, runbookUpdateCmd, runbookDeleteCmd, runbookListCmd, runbookShowCmd, runbookStartCmd,
-		runbookStepCmd, runbookCompleteCmd, runbookSkipCmd, runbookStopCmd, runbookClaimCmd, runbookNextCmd, runbookHistoryCmd, runbookStatusCmd, runbookRunsCmd)
+		runbookStepCmd, runbookCompleteCmd, runbookSkipCmd, runbookStopCmd, runbookClaimCmd, runbookReviewCmd, runbookNextCmd, runbookHistoryCmd, runbookStatusCmd, runbookRunsCmd)
 	root.AddCommand(runbookCmd)
 }
 

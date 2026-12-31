@@ -13,6 +13,7 @@
     "runbook_start": {"required": ["runbook"], "args": ["cardKey", "idempotencyKey", "runbook", "steps", "tag"]},
     "runbook_status": {"required": [], "args": ["card", "refresh", "run", "status"]},
     "runbook_stop": {"required": ["reason", "run"], "args": ["reason", "run"]},
+    "runbook_review": {"required": [], "args": ["run", "findings", "fixed"]},
     "runbook_step_complete": {"required": [], "args": ["evidence", "note", "run", "step"]},
     "runbook_step_skip": {"required": ["reason"], "args": ["note", "reason", "run", "step"]},
     "runbook_unadopt": {"required": ["runbook"], "args": ["runbook"]}
