@@ -17,8 +17,8 @@ import (
 	"github.com/Syluxso/gears-cli/internal/verbs"
 )
 
-// Version is set by the build (-ldflags "-X .../cli.Version=v3.1.0").
-var Version = "v3.1.0"
+// Version is set by the build (-ldflags "-X .../cli.Version=v3.2.0").
+var Version = "v3.2.0"
 
 var (
 	jsonOut     bool

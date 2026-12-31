@@ -293,6 +293,17 @@ type NextStep struct {
 	Ability     NextAbility    `json:"ability"`
 	SystemError string         `json:"systemError,omitempty"`
 	Decision    *RunDecision   `json:"decision,omitempty"`
+	Review      *StepReview    `json:"review,omitempty"` // GRS-140
+}
+
+// StepReview is where a review with a fix loop stands (GRS-140).
+type StepReview struct {
+	Phase     string `json:"phase"` // review | fix | person
+	Round     int    `json:"round"`
+	MaxRounds int    `json:"maxRounds"`
+	Reviewer  string `json:"reviewer,omitempty"`
+	Findings  string `json:"findings,omitempty"`
+	Fixed     string `json:"fixed,omitempty"`
 }
 
 // RunNext is GET /runs/:id/next: what the agent does now.
@@ -305,7 +316,7 @@ type RunNext struct {
 	Version      int       `json:"version,omitempty"` // the run's version
 	Step         *NextStep `json:"step,omitempty"`
 	Instructions string    `json:"instructions"`
-	WaitingOn    string    `json:"waitingOn,omitempty"` // agent | system | human
+	WaitingOn    string    `json:"waitingOn,omitempty"` // agent | system | human | reviewer | developer
 	Done         int       `json:"done"`
 	Total        int       `json:"total"`
 	Progress     string    `json:"progress,omitempty"`
@@ -314,6 +325,7 @@ type RunNext struct {
 	Outputs  map[string]any `json:"outputs,omitempty"`
 	Finished bool           `json:"finished,omitempty"`
 	Message  string         `json:"message,omitempty"`
+	Note     string         `json:"note,omitempty"`
 }
 
 // NextRun reads what to do now on a run (gears record; no orchestrator).
@@ -329,6 +341,21 @@ func (c *Client) NextRun(ctx context.Context, runID, agent string) (*RunNext, er
 	}
 	var out RunNext
 	_, err := cl.Do(ctx, "GET", "/api/v1/runs/"+url.PathEscape(runID)+"/next", nil, &out)
+	return &out, err
+}
+
+// ReviewIn sends a review back (findings) or answers it (fixed).
+type ReviewIn struct {
+	Findings string `json:"findings,omitempty"`
+	Fixed    string `json:"fixed,omitempty"`
+	Agent    string `json:"agent,omitempty"`
+}
+
+// ReviewRun is POST /runs/:id/review (GRS-140): a turn of the current review
+// step's fix loop. It answers what to do now.
+func (c *Client) ReviewRun(ctx context.Context, runID string, in ReviewIn) (*RunNext, error) {
+	var out RunNext
+	_, err := c.Do(ctx, "POST", "/api/v1/runs/"+url.PathEscape(runID)+"/review", in, &out)
 	return &out, err
 }
 

@@ -27,6 +27,7 @@ var (
 	reRunStop = regexp.MustCompile(`^/api/v1/runs/([^/]+)/cancel$`)
 	reRunEvts = regexp.MustCompile(`^/api/v1/runs/([^/]+)/events$`)
 	reRunNext = regexp.MustCompile(`^/api/v1/runs/([^/]+)/next$`)
+	reRunRev  = regexp.MustCompile(`^/api/v1/runs/([^/]+)/review$`)
 	reRunClm  = regexp.MustCompile(`^/api/v1/runs/([^/]+)/claim$`)
 )
 
@@ -55,7 +56,7 @@ func (s *Server) getRun(id string) *api.Run {
 func (s *Server) runs(w http.ResponseWriter, r *http.Request) bool {
 	path := r.URL.Path
 	if !reWsRuns.MatchString(path) && !reRun.MatchString(path) && !reRunStep.MatchString(path) && !reRunStop.MatchString(path) && !reRunEvts.MatchString(path) &&
-		!reRunNext.MatchString(path) && !reRunClm.MatchString(path) {
+		!reRunNext.MatchString(path) && !reRunClm.MatchString(path) && !reRunRev.MatchString(path) {
 		return false
 	}
 	if s.RunsDelay > 0 {
@@ -190,6 +191,32 @@ func (s *Server) runs(w http.ResponseWriter, r *http.Request) bool {
 		}
 		out.Run = run
 		ok(http.StatusOK, out)
+	case reRunRev.MatchString(path): // GRS-140; the turn is kept in the step's params
+		run := s.getRun(reRunRev.FindStringSubmatch(path)[1])
+		if run == nil {
+			problem(w, 404, "gears.not_found", "not found")
+			return true
+		}
+		var in api.ReviewIn
+		b, _ := json.Marshal(body)
+		_ = json.Unmarshal(b, &in)
+		for i := range run.Steps {
+			st := &run.Steps[i]
+			if st.Status != "current" || st.Params["maxRounds"] == nil {
+				continue
+			}
+			round, _ := st.Params["round"].(int)
+			if in.Findings != "" {
+				st.Params["phase"], st.Params["round"], st.Params["findings"] = "fix", round+1, in.Findings
+				run.OwnerLabel = run.AgentLabel
+			} else {
+				st.Params["phase"] = "review"
+			}
+			s.saveRun(run, in.Agent)
+			ok(http.StatusOK, nextOf(run))
+			return true
+		}
+		problem(w, 409, "step.not_review", "run "+run.ID+" is not on a review step that takes findings")
 	case reRunEvts.MatchString(path): // GRS-72
 		run := s.getRun(reRunEvts.FindStringSubmatch(path)[1])
 		if run == nil {
@@ -327,6 +354,11 @@ func nextOf(run *api.Run) *api.RunNext {
 		case st.Status == "current":
 			out.Step = &api.NextStep{ID: st.StepID, Kind: st.Kind, Title: st.Title, Params: st.Params, Executor: st.Executor, Position: st.Position,
 				Ability: api.NextAbility{Title: st.Kind, EvidenceKinds: []string{"commit"}, RequiresEvidence: true}}
+			if phase, _ := st.Params["phase"].(string); phase != "" {
+				round, _ := st.Params["round"].(int)
+				findings, _ := st.Params["findings"].(string)
+				out.Step.Review = &api.StepReview{Phase: phase, Round: round, MaxRounds: 3, Findings: findings}
+			}
 			switch {
 			case st.Kind == "card.wait" && st.Params["open"] == true:
 				// Test knob: gears-api says the agent works the open cards (GRS-100).

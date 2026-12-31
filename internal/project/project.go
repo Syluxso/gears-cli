@@ -408,6 +408,9 @@ A run, not you, decides the next step. With the Gears MCP tools:
    waitingOn human: a person approves on the run page or the step's desk
    item; never complete or skip it. Rejected or changes requested: revise,
    then wait.
+   A review step (the ticket-to-merged line): the reviewer sends findings
+   with runbook_review {run, findings}; the developer fixes them on the same
+   pull request and answers runbook_review {run, fixed}. Clean: complete it.
    To wait, run gears factory wait <run> in the background: it exits when
    the run needs you, with what to do.
 4. Repeat 2-3 until runbook_next says the run is finished.
