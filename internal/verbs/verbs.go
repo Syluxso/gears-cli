@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -110,8 +112,8 @@ type StatusOut struct {
 	Artifacts  ArtifactStats          `json:"artifacts"`
 	Session    []SessionLine          `json:"sessionToday"`
 	NextAction string                 `json:"nextAction"`
-	// Arch is the workspace's architecture artifact in full (GRS-41),
-	// always carried so an agent never has to go looking for it.
+	// Arch is the architecture that applies here, in full, always carried so
+	// an agent never has to go looking for it (GRS-41, GRS-147).
 	Arch ArchOut `json:"arch"`
 	// Presence is who holds the workspace's board stream right now
 	// (GRS-37): browsers, gears run (with its auto-sync interval). Absent
@@ -119,61 +121,81 @@ type StatusOut struct {
 	Presence *api.Presence `json:"presence,omitempty"`
 }
 
-// ArchOut is the workspace's master architecture doc: arch--primary.md,
-// free-form, one per workspace. Missing (no body) says how to create it.
+// ArchOut is the architecture that applies where you are (GRS-147): in a
+// repo, its archio.arch.md; at the workspace root, archio.system.md.
 type ArchOut struct {
-	File    string `json:"file"`
-	Body    string `json:"body"`
+	File    string `json:"file,omitempty"` // relative to the workspace root
+	Body    string `json:"body,omitempty"`
 	Missing bool   `json:"missing,omitempty"`
 	Hint    string `json:"hint,omitempty"`
+	// Files is every archio file on this disk; Without, the projects here
+	// that have none.
+	Files   []string `json:"files"`
+	Without []string `json:"without"`
+	// Deprecated names an arch--primary.md that is still here.
+	Deprecated string `json:"deprecated,omitempty"`
 }
 
-// archMissingHint is how to create the arch artifact in a workspace that
-// predates it. Status only says so; it never writes the file.
-const archMissingHint = "no architecture artifact yet: gears arch init (or re-run gears init at the workspace root) writes a stub " + artifact.ArchFile
+const archioHint = "in a repo run gears import archio, gears archio init, then gears archio draft; what no single repo owns goes in archio.system.md at the workspace root"
 
 func archOut(c Ctx) (ArchOut, error) {
-	_, body, ok, err := artifact.Arch(c.Project)
+	out := ArchOut{Files: []string{}, Without: []string{}}
+	sources, err := artifact.ArchioSources(c.Project)
 	if err != nil {
-		return ArchOut{}, err
+		return out, err
 	}
-	if !ok {
-		return ArchOut{File: artifact.ArchFile, Missing: true, Hint: archMissingHint}, nil
+	var show *artifact.ArchioSource
+	has := map[string]bool{}
+	for i, s := range sources {
+		out.Files = append(out.Files, s.Rel)
+		has[s.ProjectID] = true
+		switch {
+		case c.Current != nil && s.ProjectID == c.Current.ID && s.Slug == artifact.ArchioArch:
+			show = &sources[i]
+		case show == nil && s.ProjectID == "" && c.Current == nil:
+			show = &sources[i]
+		}
 	}
-	return ArchOut{File: artifact.ArchFile, Body: body}, nil
+	if c.Project.IsWorkspace() {
+		m, err := project.LoadManifest(c.Project)
+		if err != nil {
+			return out, err
+		}
+		for _, e := range m.Projects {
+			if !e.Missing && !has[e.ID] {
+				out.Without = append(out.Without, e.Slug)
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(c.Project.ArtifactsDir(), artifact.ArchFile)); err == nil {
+		out.Deprecated = artifact.ArchFile
+	}
+	if show == nil {
+		out.Missing = true
+		if c.Current != nil {
+			out.Hint = c.Current.Slug + " has no archio.arch.md: " + archioHint
+		} else {
+			out.Hint = "no archio.system.md at the workspace root yet; it is for what no single repo owns"
+		}
+		return out, nil
+	}
+	data, err := os.ReadFile(show.Path)
+	if err != nil {
+		return out, err
+	}
+	out.File, out.Body = show.Rel, strings.ReplaceAll(string(data), "\r\n", "\n")
+	return out, nil
 }
 
-// ArchIn has no fields: there is one architecture artifact per workspace.
 type ArchIn struct{}
 
-// Arch returns the workspace's architecture artifact in full.
+// Arch returns the architecture that applies here, in full.
 func Arch(c Ctx, _ ArchIn) (*ArchOut, error) {
-	if _, err := artifact.Reconcile(c.Project); err != nil {
-		return nil, err
-	}
 	o, err := archOut(c)
 	if err != nil {
 		return nil, err
 	}
 	return &o, nil
-}
-
-type ArchInitIn struct{}
-
-type ArchInitOut struct {
-	File    string `json:"file"`
-	Path    string `json:"path"`
-	Created bool   `json:"created"`
-}
-
-// ArchInit writes the stub arch--primary.md if the workspace has none. It
-// never overwrites one that exists.
-func ArchInit(c Ctx, _ ArchInitIn) (*ArchInitOut, error) {
-	a, created, err := artifact.InitArch(c.Project, c.agent())
-	if err != nil {
-		return nil, err
-	}
-	return &ArchInitOut{File: a.File, Path: a.Path, Created: created}, nil
 }
 
 // CardStats is the board at a glance: open cards by state, in board order,
@@ -300,9 +322,8 @@ func Status(c Ctx, _ StatusIn) (*StatusOut, error) {
 	for _, a := range arts {
 		out.Artifacts.ByPrefix[a.Prefix]++
 		switch {
-		case a.Prefix == "arch" && a.File != artifact.ArchFile:
-			// A hand-made or pulled second arch file: only the primary is shown.
-			out.Artifacts.Problems = append(out.Artifacts.Problems, a.File+": one arch per workspace; only "+artifact.ArchFile+" is shown by status")
+		case a.Prefix == "arch":
+			// Deprecated: kept, and mentioned once under arch.
 		case !a.FilePresent:
 			out.Artifacts.Problems = append(out.Artifacts.Problems, a.File+": file missing")
 		case !a.ShapeOK:
@@ -580,7 +601,7 @@ func artifactOut(a artifact.Artifact) Artifact {
 }
 
 type ArtifactNewIn struct {
-	Prefix  string `json:"prefix" jsonschema:"adr (a decision; numbered, never rewritten) | story (a feature in the user's words) | idea | index | ticket-dev (ticket-development's PR-mirroring note) | free | arch (the workspace's one architecture doc, always arch--primary.md; a second is refused). Runbooks are authored with runbook_new."`
+	Prefix  string `json:"prefix" jsonschema:"adr (a decision; numbered, never rewritten) | story (a feature in the user's words) | idea | index | ticket-dev (ticket-development's PR-mirroring note) | free. Architecture is not an artifact you make here: it is archio files in the repos. Runbooks are authored with runbook_new."`
 	Title   string `json:"title" jsonschema:"Human title. The file slug is derived from it; file names are unique across the workspace."`
 	Project string `json:"project,omitempty" jsonschema:"The project this artifact belongs to: slug, id or path from projects_list. Default: the project the server runs in, else none (workspace-level)."`
 }
@@ -588,6 +609,9 @@ type ArtifactNewIn struct {
 // ArtifactNew creates the row, then the file seeded from the shape. The new
 // file fails its shape until the sections are filled; that is expected.
 func ArtifactNew(c Ctx, in ArtifactNewIn) (*Artifact, error) {
+	if in.Prefix == "arch" {
+		return nil, errors.New("arch artifacts are deprecated: " + archioHint)
+	}
 	pid, err := c.projectFor(in.Project)
 	if err != nil {
 		return nil, err

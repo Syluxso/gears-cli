@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"github.com/Syluxso/gears-cli/internal/artifact"
 	"github.com/Syluxso/gears-cli/internal/hooks"
 	"github.com/Syluxso/gears-cli/internal/project"
 	"github.com/Syluxso/gears-cli/internal/session"
@@ -54,10 +53,8 @@ login label). gears status and gears whoami show it with source
 
 Then it writes .gears/project.yaml, creates .gears/artifacts/, adds .gears/ to
 .gitignore, and writes a short Gears block into AGENTS.md. No skeleton
-tree. At a workspace root it also writes a stub architecture doc,
-.gears/artifacts/arch--primary.md (the master design doc gears status
-always shows in full). Safe to run again at the root: existing files,
-the architecture doc included, are left alone.
+tree. Safe to run again at the root: existing files are left alone.
+Architecture is kept in each repo's archio files (gears archio init).
 
 At a workspace root (a directory with projects/), init also scans
 projects/*/ for git repos and records them in .gears/projects.yaml, the same
@@ -119,20 +116,6 @@ func initAt(dir string) error {
 		fmt.Printf("  wrote   %s (agent name %s, from %s)\n", agentRel, name, from)
 	} else {
 		fmt.Printf("  kept    %s (agent name %s)\n", agentRel, name)
-	}
-	if p.IsWorkspace() {
-		// The workspace's architecture doc (GRS-41): a stub once, never
-		// overwritten on a re-run.
-		a, created, err := artifact.InitArch(p, name)
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(dir, a.Path)
-		if created {
-			fmt.Println("  wrote  ", filepath.ToSlash(rel), "(architecture stub: fill it in; gears status always shows it)")
-		} else {
-			fmt.Println("  kept   ", filepath.ToSlash(rel))
-		}
 	}
 	if p.IsWorkspace() && (initHere || dirExists(filepath.Join(dir, project.ProjectsDir)) || p.HasManifest()) {
 		out, err := verbs.ProjectsScan(verbs.Ctx{Project: p, Agent: name}, verbs.ProjectsScanIn{Offline: initOffline, Root: initHere})

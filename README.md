@@ -250,6 +250,23 @@ yet (with `go install`, so it needs Go). Then `gears archio <command>` is
 person at a terminal is offered the install; an agent is told to run
 `gears import archio`. archio itself knows nothing of Gears.
 
+### Architecture (GRS-147)
+
+Architecture is kept in archio files, not in artifacts you write by hand:
+
+- each repo's `archio.*.md`, in the repo;
+- `archio.system.md` at the workspace root, for what no single repo owns.
+
+`gears status` and `gears arch` show the one that applies: the repo's
+`archio.arch.md` inside a repo, `archio.system.md` at the root. Every sync
+copies the files to gears-api as `{project}--archio.*.md`
+(`{workspace}--archio.system.md`), so web agents can read them. The file in the
+repo wins: a copy is not edited, a machine only sends a file that changed
+there, and a copy stays when a checkout lacks the file.
+
+`arch--primary.md` is deprecated. Nothing writes or shows it; one that exists
+is kept until `gears artifact delete arch--primary.md`.
+
 ### Waiting for a run (GRS-141)
 
 When `runbook_next` says a run waits on a person, the system or a reviewer,
