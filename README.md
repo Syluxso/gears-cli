@@ -234,6 +234,22 @@ runbook_next  {"run": "run-01aa..."}  -> {"step": {"id": "approve", "decision": 
 From a shell: `gears runbook next [run]`, `gears runbook complete commit:<sha>`,
 `gears runbook runs --owner me --status running`, `gears runbook claim <run>`.
 
+### A project that already lives somewhere (GRS-137)
+
+Run any `gears` command in it: on a terminal, with no workspace here or
+above, gears asks for the project's path (this directory by default), shows
+the full path and registers it once you agree. `gears init --here` does the
+same without asking. The directory is then a workspace whose one project is
+itself (path `.` in `.gears/projects.yaml`); nothing moves.
+
+### archio (GRS-139)
+
+`gears import archio` installs [archio](https://archio.me) if it is not here
+yet (with `go install`, so it needs Go). Then `gears archio <command>` is
+`archio <command>`: same directory, output and exit code. Without archio, a
+person at a terminal is offered the install; an agent is told to run
+`gears import archio`. archio itself knows nothing of Gears.
+
 ### Waiting for a run (GRS-141)
 
 When `runbook_next` says a run waits on a person, the system or a reviewer,

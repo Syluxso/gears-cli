@@ -25,6 +25,7 @@ var (
 	initName    string
 	initHook    bool
 	initNoHook  bool
+	initHere    bool
 )
 
 // stdinIsTerminal reports whether init may ask for the agent name. Tests
@@ -62,6 +63,10 @@ At a workspace root (a directory with projects/), init also scans
 projects/*/ for git repos and records them in .gears/projects.yaml, the same
 as gears projects scan.
 
+--here is for a repo that already lives somewhere: the directory itself is
+the workspace's one project, with nothing moved under projects/. On a
+terminal, any gears command run outside a workspace offers the same.
+
 A new workspace also gets the Claude Code Stop hook (GRS-143) in
 .claude/settings.json (merged with what is there), the same as gears hooks
 install: it keeps an agent going only while a run its label owns waits on
@@ -83,71 +88,80 @@ Workspace rules:
 		if err != nil {
 			return err
 		}
-		// Refuse a nested init before asking for anything.
-		if err := project.CheckInitDir(dir); err != nil {
-			return err
-		}
-		name, from, save, err := initAgentName(dir, os.Stderr)
-		if err != nil {
-			return err
-		}
-		isNew := !dirExists(filepath.Join(dir, ".gears"))
-		res, err := project.Init(dir, initSlug, initPrefix)
-		if err != nil {
-			return err
-		}
-		for _, line := range res.Actions {
-			fmt.Println(" ", line)
-		}
-		p := res.Project
-		agentRel := filepath.ToSlash(mustRel(dir, p.AgentPath()))
-		if save {
-			if err := project.WriteAgentName(p.Root, name); err != nil {
-				return err
-			}
-			fmt.Printf("  wrote   %s (agent name %s, from %s)\n", agentRel, name, from)
-		} else {
-			fmt.Printf("  kept    %s (agent name %s)\n", agentRel, name)
-		}
-		if p.IsWorkspace() {
-			// The workspace's architecture doc (GRS-41): a stub once, never
-			// overwritten on a re-run.
-			a, created, err := artifact.InitArch(p, name)
-			if err != nil {
-				return err
-			}
-			rel, _ := filepath.Rel(dir, a.Path)
-			if created {
-				fmt.Println("  wrote  ", filepath.ToSlash(rel), "(architecture stub: fill it in; gears status always shows it)")
-			} else {
-				fmt.Println("  kept   ", filepath.ToSlash(rel))
-			}
-		}
-		if p.IsWorkspace() && (dirExists(filepath.Join(dir, project.ProjectsDir)) || p.HasManifest()) {
-			out, err := verbs.ProjectsScan(verbs.Ctx{Project: p, Agent: name}, verbs.ProjectsScanIn{Offline: initOffline})
-			if err != nil {
-				return err
-			}
-			fmt.Printf("  scanned %s/: %d project%s in .gears/%s\n", project.ProjectsDir, len(out.Projects), plural(len(out.Projects), "", "s"), project.ManifestFile)
-			printScan(out)
-		}
-		// GRS-143: a new workspace gets the Stop hook. One that is already
-		// here keeps its choice (it may have been uninstalled); --stop-hook adds it.
-		if !initNoHook && (initHook || (isNew && p.IsWorkspace())) {
-			st, err := hooks.Install(p.Root, hooks.Command(hooks.Agent(globalAgent, p.Root)))
-			if err != nil {
-				return err
-			}
-			rel := filepath.ToSlash(mustRel(dir, st.Path))
-			if st.Changed {
-				fmt.Printf("  wrote   %s (Stop hook: %s)\n", rel, st.Command)
-			} else {
-				fmt.Printf("  kept    %s (Stop hook present)\n", rel)
-			}
-		}
-		fmt.Printf("\nBound %s to %q.\nAgent name: %s (saved in %s; used here when neither -a nor GEARS_AGENT is set).\nNext: gears status\n", dir, p.Slug, name, agentRel)
-		return nil
+		return initAt(dir)
 	},
+}
+
+// initAt makes dir a workspace root: gears init there.
+func initAt(dir string) error {
+	// Refuse a nested init before asking for anything.
+	if err := project.CheckInitDir(dir); err != nil {
+		return err
+	}
+	name, from, save, err := initAgentName(dir, os.Stderr)
+	if err != nil {
+		return err
+	}
+	isNew := !dirExists(filepath.Join(dir, ".gears"))
+	res, err := project.Init(dir, initSlug, initPrefix)
+	if err != nil {
+		return err
+	}
+	for _, line := range res.Actions {
+		fmt.Println(" ", line)
+	}
+	p := res.Project
+	agentRel := filepath.ToSlash(mustRel(dir, p.AgentPath()))
+	if save {
+		if err := project.WriteAgentName(p.Root, name); err != nil {
+			return err
+		}
+		fmt.Printf("  wrote   %s (agent name %s, from %s)\n", agentRel, name, from)
+	} else {
+		fmt.Printf("  kept    %s (agent name %s)\n", agentRel, name)
+	}
+	if p.IsWorkspace() {
+		// The workspace's architecture doc (GRS-41): a stub once, never
+		// overwritten on a re-run.
+		a, created, err := artifact.InitArch(p, name)
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(dir, a.Path)
+		if created {
+			fmt.Println("  wrote  ", filepath.ToSlash(rel), "(architecture stub: fill it in; gears status always shows it)")
+		} else {
+			fmt.Println("  kept   ", filepath.ToSlash(rel))
+		}
+	}
+	if p.IsWorkspace() && (initHere || dirExists(filepath.Join(dir, project.ProjectsDir)) || p.HasManifest()) {
+		out, err := verbs.ProjectsScan(verbs.Ctx{Project: p, Agent: name}, verbs.ProjectsScanIn{Offline: initOffline, Root: initHere})
+		if err != nil {
+			return err
+		}
+		where := project.ProjectsDir + "/"
+		if initHere {
+			where = dir
+		}
+		fmt.Printf("  scanned %s: %d project%s in .gears/%s\n", where, len(out.Projects), plural(len(out.Projects), "", "s"), project.ManifestFile)
+		printScan(out)
+	}
+	// GRS-143: a new workspace gets the Stop hook. One that is already
+	// here keeps its choice (it may have been uninstalled); --stop-hook adds it.
+	if !initNoHook && (initHook || (isNew && p.IsWorkspace())) {
+		st, err := hooks.Install(p.Root, hooks.Command(hooks.Agent(globalAgent, p.Root)))
+		if err != nil {
+			return err
+		}
+		rel := filepath.ToSlash(mustRel(dir, st.Path))
+		if st.Changed {
+			fmt.Printf("  wrote   %s (Stop hook: %s)\n", rel, st.Command)
+		} else {
+			fmt.Printf("  kept    %s (Stop hook present)\n", rel)
+		}
+	}
+	fmt.Printf("\nBound %s to %q.\nAgent name: %s (saved in %s; used here when neither -a nor GEARS_AGENT is set).\nNext: gears status\n", dir, p.Slug, name, agentRel)
+	return nil
 }
 
 // initAgentName decides the agent name init saves (GRS-63) and whether to
@@ -236,6 +250,7 @@ func init() {
 	initCmd.Flags().StringVar(&initName, "name", "", "the agent's name in this workspace: the label desk items, session entries and card activity carry (asked for when not given)")
 	initCmd.Flags().BoolVar(&initOffline, "offline", false, "scan without asking gears-api for known remotes")
 	initCmd.Flags().BoolVar(&initHook, "stop-hook", false, "write the Claude Code Stop hook into .claude/settings.json in an existing workspace too (a new one gets it; see gears hooks)")
+	initCmd.Flags().BoolVar(&initHere, "here", false, "this directory is itself the project: record it as it is, with nothing moved under projects/")
 	initCmd.Flags().BoolVar(&initNoHook, "no-stop-hook", false, "leave .claude/settings.json alone")
 	initCmd.MarkFlagsMutuallyExclusive("stop-hook", "no-stop-hook")
 	root.AddCommand(initCmd)

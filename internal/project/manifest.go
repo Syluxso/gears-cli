@@ -22,6 +22,8 @@ const (
 	ManifestFile = "projects.yaml"
 	// ProjectsDir is where a workspace keeps its repos: <root>/projects/<repo>.
 	ProjectsDir = "projects"
+	// RootPath is the entry of a workspace whose root is itself a project.
+	RootPath = "."
 )
 
 // ManifestEntry is one project in the workspace.
@@ -127,7 +129,7 @@ func Current(p *Project, dir string) *ManifestEntry {
 	var best *ManifestEntry
 	for i := range m.Projects {
 		e := &m.Projects[i]
-		if rel == e.Path || strings.HasPrefix(rel, e.Path+"/") {
+		if rel == e.Path || strings.HasPrefix(rel, e.Path+"/") || (e.Path == RootPath && rel != ".." && !strings.HasPrefix(rel, "../")) {
 			if best == nil || len(e.Path) > len(best.Path) {
 				best = e
 			}
@@ -163,7 +165,14 @@ func (r *ScanResult) Changed() bool {
 // for its remote, else the id of a missing entry with the same remote (the
 // repo moved), else a fresh UUID v7. Entries whose repo is gone are marked
 // missing, never dropped. Only a workspace root scans.
-func Scan(p *Project, lookup RemoteLookup) (*ScanResult, error) {
+func Scan(p *Project, lookup RemoteLookup) (*ScanResult, error) { return scan(p, lookup, false) }
+
+// RegisterRoot records the workspace root itself as a project, path "."
+// (GRS-137): a repo that already lives somewhere, with nothing moved under
+// projects/. Every later Scan keeps it.
+func RegisterRoot(p *Project, lookup RemoteLookup) (*ScanResult, error) { return scan(p, lookup, true) }
+
+func scan(p *Project, lookup RemoteLookup, withRoot bool) (*ScanResult, error) {
 	if !p.IsWorkspace() {
 		return nil, fmt.Errorf("%s is a project binding, not a workspace root; projects are scanned at the workspace root", p.Root)
 	}
@@ -187,12 +196,20 @@ func Scan(p *Project, lookup RemoteLookup) (*ScanResult, error) {
 		found[path] = gitx.RemoteURL(dir)
 		paths = append(paths, path)
 	}
-	sort.Strings(paths)
-
 	byPath := map[string]*ManifestEntry{}
 	for i := range m.Projects {
 		byPath[m.Projects[i].Path] = &m.Projects[i]
 	}
+	if withRoot || byPath[RootPath] != nil {
+		// GRS-137: the root is itself the project, git repo or not.
+		found[RootPath] = ""
+		if _, err := os.Stat(filepath.Join(p.Root, ".git")); err == nil {
+			found[RootPath] = gitx.RemoteURL(p.Root)
+		}
+		paths = append(paths, RootPath)
+	}
+	sort.Strings(paths)
+
 	var add []ManifestEntry
 	moved := map[int]bool{} // missing entries whose id a moved repo took
 	for _, path := range paths {
@@ -215,6 +232,9 @@ func Scan(p *Project, lookup RemoteLookup) (*ScanResult, error) {
 			continue
 		}
 		e := ManifestEntry{Slug: Slugify(filepath.Base(path)), Path: path, Remote: remote}
+		if path == RootPath {
+			e.Slug = p.Slug
+		}
 		if remote != "" && lookup != nil {
 			if id, ok := lookup(remote); ok && m.ByID(id) == nil && !addedID(add, id) {
 				e.ID = id

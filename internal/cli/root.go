@@ -92,6 +92,9 @@ func Execute() error {
 // restore it. sync, login, whoami and the workspace commands use ctxAny.
 func ctx() (verbs.Ctx, error) {
 	c, err := ctxAt(mustCwd())
+	if errors.Is(err, project.ErrNotBound) && stdinIsTerminal() && !jsonOut {
+		c, err = registerHere(err)
+	}
 	if err != nil {
 		return c, err
 	}
