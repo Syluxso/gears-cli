@@ -5,6 +5,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -69,6 +70,10 @@ func loginLabelFor() string {
 // Execute runs the root command and prints any error on stderr.
 func Execute() error {
 	if err := root.Execute(); err != nil {
+		var quiet *ExitError
+		if errors.As(err, &quiet) {
+			return err // the command said what happened; only the code is left
+		}
 		if jsonOut {
 			b, _ := json.Marshal(map[string]string{"error": err.Error()})
 			fmt.Fprintln(os.Stderr, string(b))

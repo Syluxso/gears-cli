@@ -234,6 +234,23 @@ runbook_next  {"run": "run-01aa..."}  -> {"step": {"id": "approve", "decision": 
 From a shell: `gears runbook next [run]`, `gears runbook complete commit:<sha>`,
 `gears runbook runs --owner me --status running`, `gears runbook claim <run>`.
 
+### Waiting for a run (GRS-141)
+
+When `runbook_next` says a run waits on a person, the system or a reviewer,
+run `gears factory wait <run>` in the background. It listens to the
+workspace's live events (with a slow check in case the stream drops) and
+exits when the run needs this agent, printing the step and what to do:
+
+| Exit | Means |
+|---|---|
+| 0 | the run needs you |
+| 3 | the run is finished or stopped |
+| 4 | `--timeout` passed |
+| 1 | anything else |
+
+`runbook_step_complete` and `runbook_step_skip` answer with `next`, what to
+do now, exactly as `runbook_next` gives it (GRS-142).
+
 ### Run owner and the Stop hook (GRS-91, GRS-92, GRS-93)
 
 Each run has an **owner**: an agent label, the one that started it until
@@ -243,8 +260,8 @@ session is kept working on a run, so two sessions never drive one.
 
 The **Stop hook** keeps a local Claude Code agent going through its run
 without a nudge after each step. Install it in a workspace with
-`gears hooks install` (or `gears init --stop-hook`); it is opt-in and
-written into `<workspace>/.claude/settings.json`, merged with what is there:
+`gears hooks install`; a new workspace gets it from `gears init`
+(`--no-stop-hook` leaves it out, GRS-143). It is written into `<workspace>/.claude/settings.json`, merged with what is there:
 
 ```json
 {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "gears runbook next --hook", "timeout": 10}]}]}}

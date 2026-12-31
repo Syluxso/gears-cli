@@ -341,6 +341,12 @@ func printStepOut(out *api.RunStepOut) {
 	for _, n := range out.Notes {
 		fmt.Println("note: " + n)
 	}
+	if out.Next != nil {
+		if out.Next.WaitingOn != "" {
+			fmt.Printf("now waiting on %s: ", out.Next.WaitingOn)
+		}
+		fmt.Println(out.Next.Instructions)
+	}
 }
 
 // parseEvidence reads kind:ref, or kind:ref:state for card and desk.

@@ -24,6 +24,7 @@ var (
 	initOffline bool
 	initName    string
 	initHook    bool
+	initNoHook  bool
 )
 
 // stdinIsTerminal reports whether init may ask for the agent name. Tests
@@ -61,7 +62,7 @@ At a workspace root (a directory with projects/), init also scans
 projects/*/ for git repos and records them in .gears/projects.yaml, the same
 as gears projects scan.
 
---stop-hook (opt-in, GRS-93) also writes the Claude Code Stop hook into
+A new workspace also gets the Claude Code Stop hook (GRS-143) in
 .claude/settings.json (merged with what is there), the same as gears hooks
 install: it keeps an agent going only while a run its label owns waits on
 the agent. See gears hooks --help.
@@ -90,6 +91,7 @@ Workspace rules:
 		if err != nil {
 			return err
 		}
+		isNew := !dirExists(filepath.Join(dir, ".gears"))
 		res, err := project.Init(dir, initSlug, initPrefix)
 		if err != nil {
 			return err
@@ -129,7 +131,9 @@ Workspace rules:
 			fmt.Printf("  scanned %s/: %d project%s in .gears/%s\n", project.ProjectsDir, len(out.Projects), plural(len(out.Projects), "", "s"), project.ManifestFile)
 			printScan(out)
 		}
-		if initHook {
+		// GRS-143: a new workspace gets the Stop hook. One that is already
+		// here keeps its choice (it may have been uninstalled); --stop-hook adds it.
+		if !initNoHook && (initHook || (isNew && p.IsWorkspace())) {
 			st, err := hooks.Install(p.Root, hooks.Command(hooks.Agent(globalAgent, p.Root)))
 			if err != nil {
 				return err
@@ -231,6 +235,8 @@ func init() {
 	initCmd.Flags().StringVar(&initPrefix, "prefix", "", "card key prefix, e.g. GRS (default: from the slug)")
 	initCmd.Flags().StringVar(&initName, "name", "", "the agent's name in this workspace: the label desk items, session entries and card activity carry (asked for when not given)")
 	initCmd.Flags().BoolVar(&initOffline, "offline", false, "scan without asking gears-api for known remotes")
-	initCmd.Flags().BoolVar(&initHook, "stop-hook", false, "also write the Claude Code Stop hook into .claude/settings.json (keeps the agent on runs its label owns; see gears hooks)")
+	initCmd.Flags().BoolVar(&initHook, "stop-hook", false, "write the Claude Code Stop hook into .claude/settings.json in an existing workspace too (a new one gets it; see gears hooks)")
+	initCmd.Flags().BoolVar(&initNoHook, "no-stop-hook", false, "leave .claude/settings.json alone")
+	initCmd.MarkFlagsMutuallyExclusive("stop-hook", "no-stop-hook")
 	root.AddCommand(initCmd)
 }
