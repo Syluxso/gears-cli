@@ -36,7 +36,10 @@ func setInput(t *testing.T, tty bool, input string) {
 
 func resetInitFlags() {
 	initName, initSlug, initPrefix, globalAgent = "", "", "", ""
-	initHook, hooksDir = false, ""
+	initHook, initNoHook, initHere, hooksDir = false, false, false, ""
+	for _, n := range []string{"stop-hook", "no-stop-hook"} {
+		initCmd.Flags().Lookup(n).Changed = false
+	}
 }
 
 func savedName(t *testing.T, ws string) string {

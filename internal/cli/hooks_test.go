@@ -21,12 +21,34 @@ func TestInitStopHookAndHooksCommands(t *testing.T) {
 	if err := os.WriteFile(settings, []byte(`{"permissions": {"allow": ["Bash(ls)"]}}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	// Plain init writes no hook.
-	if err := runIn(t, ws, "init", "--name", "claude-local", "--offline"); err != nil {
+	// GRS-143: --no-stop-hook leaves the settings as they were, and so does
+	// a plain init of a workspace that is already here.
+	for _, args := range [][]string{{"init", "--name", "claude-local", "--no-stop-hook", "--offline"}, {"init", "--offline"}} {
+		resetInitFlags()
+		if err := runIn(t, ws, args...); err != nil {
+			t.Fatal(err)
+		}
+		if b, _ := os.ReadFile(settings); string(b) != `{"permissions": {"allow": ["Bash(ls)"]}}` {
+			t.Fatalf("%v touched the settings:\n%s", args, b)
+		}
+	}
+	// A new workspace gets the hook, and what was in the settings stays.
+	fresh := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(fresh, ".claude"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if st, _ := hooks.Read(ws); st.Installed {
-		t.Fatal("plain init installed the hook")
+	if err := os.WriteFile(hooks.Path(fresh), []byte(`{"permissions": {"allow": ["Bash(ls)"]}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resetInitFlags()
+	if err := runIn(t, fresh, "init", "--name", "claude-local", "--offline"); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := hooks.Read(fresh); !st.Installed {
+		t.Fatal("a new workspace got no hook")
+	}
+	if b, _ := os.ReadFile(hooks.Path(fresh)); !strings.Contains(string(b), `"Bash(ls)"`) {
+		t.Fatalf("settings lost:\n%s", b)
 	}
 	resetInitFlags()
 	if err := runIn(t, ws, "init", "--stop-hook", "--offline"); err != nil {

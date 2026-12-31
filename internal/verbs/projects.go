@@ -43,6 +43,8 @@ func ProjectsList(c Ctx, _ ProjectsListIn) (*ProjectsListOut, error) {
 
 type ProjectsScanIn struct {
 	Offline bool `json:"offline,omitempty" jsonschema:"Do not ask gears-api which project already has each remote; new repos get a fresh id and sync reconciles it later."`
+	// Root also records the workspace root itself as a project (GRS-137).
+	Root bool `json:"-"`
 }
 
 type ProjectsScanOut struct {
@@ -68,7 +70,11 @@ func ProjectsScan(c Ctx, in ProjectsScanIn) (*ProjectsScanOut, error) {
 	if !in.Offline {
 		lookup = remoteLookup(c.Project.WorkspaceID(), out)
 	}
-	res, err := project.Scan(c.Project, lookup)
+	scan := project.Scan
+	if in.Root {
+		scan = project.RegisterRoot
+	}
+	res, err := scan(c.Project, lookup)
 	if err != nil {
 		return nil, err
 	}

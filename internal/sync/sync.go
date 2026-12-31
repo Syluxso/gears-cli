@@ -511,7 +511,11 @@ func push(ctx context.Context, c *api.Client, p *project.Project, db *sql.DB, ws
 		if a.FilePresent {
 			// An empty file has no body to upload (the API refuses one).
 			if b, err := os.ReadFile(a.Path); err == nil && len(b) > 0 {
-				if h := artifact.Hash(string(b)); h != uploaded[a.ID] {
+				h := artifact.Hash(string(b))
+				if a.Prefix == artifact.ArchioPrefix && h != a.BodyHash {
+					continue // an edited copy: only the repo's file goes up
+				}
+				if h != uploaded[a.ID] {
 					contentFor = append(contentFor, contentUp{a: a, body: b, hash: h})
 				}
 			}
@@ -798,6 +802,11 @@ func apply(ctx context.Context, c *api.Client, p *project.Project, db *sql.DB, c
 				return false, err
 			}
 		}
+		if a.Prefix == artifact.ArchioPrefix {
+			if err := dropOwnArchio(db, p, a.ID, a.Slug, pid, r); err != nil {
+				return false, err
+			}
+		}
 		file, err := cacheFile(db, p, a.ID, a.Prefix, a.Slug, pid, r)
 		if err != nil {
 			return false, err
@@ -903,6 +912,22 @@ func cacheFile(db *sql.DB, p *project.Project, id, prefix, slug, projectID strin
 	}
 	if have == base+ext || (strings.HasPrefix(have, base+"--") && strings.HasSuffix(have, ext)) {
 		return have, nil
+	}
+	if prefix == artifact.ArchioPrefix {
+		if have != "" {
+			return have, nil
+		}
+		// {project}--archio.<slug>.md, so two repos never share a name.
+		name := p.Slug // the workspace's own, or a standalone clone's
+		if projectID != "" && projectID != p.ID {
+			name = short(projectID)
+			if m, err := project.LoadManifest(p); err == nil {
+				if e := m.ByID(projectID); e != nil {
+					name = e.Slug
+				}
+			}
+		}
+		return artifact.ArchioName(name, slug), nil
 	}
 	taken := func(file string) bool {
 		var n int
@@ -1105,6 +1130,27 @@ func dropStrayArch(db *sql.DB, p *project.Project, keepID string, r *Report) err
 		_, _ = db.Exec(`DELETE FROM sync_retry WHERE tbl = 'artifacts' AND id = ?`, s.id)
 		r.Notes = append(r.Notes, fmt.Sprintf("artifact %s: an unedited local architecture stub gave way to the workspace's", short(s.id)))
 	}
+	return nil
+}
+
+// dropOwnArchio makes way for a project's archio copy when another machine's
+// row for the same file arrives first: the API holds one per project and
+// name, and refused the one made here.
+func dropOwnArchio(db *sql.DB, p *project.Project, keepID, slug, projectID string, r *Report) error {
+	var id string
+	err := db.QueryRow(`SELECT id FROM artifacts WHERE prefix = ? AND project_id = ? AND lower(slug) = lower(?) AND id != ?`,
+		artifact.ArchioPrefix, projectID, slug, keepID).Scan(&id)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := artifact.Forget(db, p, id); err != nil {
+		return err
+	}
+	_, _ = db.Exec(`DELETE FROM sync_retry WHERE tbl = 'artifacts' AND id = ?`, id)
+	r.Notes = append(r.Notes, fmt.Sprintf("artifact %s: archio.%s.md was already in the record from another machine; using that one", short(id), slug))
 	return nil
 }
 

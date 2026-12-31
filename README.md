@@ -234,6 +234,56 @@ runbook_next  {"run": "run-01aa..."}  -> {"step": {"id": "approve", "decision": 
 From a shell: `gears runbook next [run]`, `gears runbook complete commit:<sha>`,
 `gears runbook runs --owner me --status running`, `gears runbook claim <run>`.
 
+### A project that already lives somewhere (GRS-137)
+
+Run any `gears` command in it: on a terminal, with no workspace here or
+above, gears asks for the project's path (this directory by default), shows
+the full path and registers it once you agree. `gears init --here` does the
+same without asking. The directory is then a workspace whose one project is
+itself (path `.` in `.gears/projects.yaml`); nothing moves.
+
+### archio (GRS-139)
+
+`gears import archio` installs [archio](https://archio.me) if it is not here
+yet (with `go install`, so it needs Go). Then `gears archio <command>` is
+`archio <command>`: same directory, output and exit code. Without archio, a
+person at a terminal is offered the install; an agent is told to run
+`gears import archio`. archio itself knows nothing of Gears.
+
+### Architecture (GRS-147)
+
+Architecture is kept in archio files, not in artifacts you write by hand:
+
+- each repo's `archio.*.md`, in the repo;
+- `archio.system.md` at the workspace root, for what no single repo owns.
+
+`gears status` and `gears arch` show the one that applies: the repo's
+`archio.arch.md` inside a repo, `archio.system.md` at the root. Every sync
+copies the files to gears-api as `{project}--archio.*.md`
+(`{workspace}--archio.system.md`), so web agents can read them. The file in the
+repo wins: a copy is not edited, a machine only sends a file that changed
+there, and a copy stays when a checkout lacks the file.
+
+`arch--primary.md` is deprecated. Nothing writes or shows it; one that exists
+is kept until `gears artifact delete arch--primary.md`.
+
+### Waiting for a run (GRS-141)
+
+When `runbook_next` says a run waits on a person, the system or a reviewer,
+run `gears factory wait <run>` in the background. It listens to the
+workspace's live events (with a slow check in case the stream drops) and
+exits when the run needs this agent, printing the step and what to do:
+
+| Exit | Means |
+|---|---|
+| 0 | the run needs you |
+| 3 | the run is finished or stopped |
+| 4 | `--timeout` passed |
+| 1 | anything else |
+
+`runbook_step_complete` and `runbook_step_skip` answer with `next`, what to
+do now, exactly as `runbook_next` gives it (GRS-142).
+
 ### Run owner and the Stop hook (GRS-91, GRS-92, GRS-93)
 
 Each run has an **owner**: an agent label, the one that started it until
@@ -243,8 +293,8 @@ session is kept working on a run, so two sessions never drive one.
 
 The **Stop hook** keeps a local Claude Code agent going through its run
 without a nudge after each step. Install it in a workspace with
-`gears hooks install` (or `gears init --stop-hook`); it is opt-in and
-written into `<workspace>/.claude/settings.json`, merged with what is there:
+`gears hooks install`; a new workspace gets it from `gears init`
+(`--no-stop-hook` leaves it out, GRS-143). It is written into `<workspace>/.claude/settings.json`, merged with what is there:
 
 ```json
 {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "gears runbook next --hook", "timeout": 10}]}]}}

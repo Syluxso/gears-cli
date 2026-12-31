@@ -875,7 +875,7 @@ func TestSyncStrayArchStubGivesWay(t *testing.T) {
 		p.Workspace = p.ID
 		f := &fakeAPI{refusePrefix: "arch"}
 		srv := httptest.NewServer(f)
-		local, _, err := artifact.InitArch(p, "tester")
+		local, err := artifact.New(p, "arch", "Architecture", "tester")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -925,7 +925,7 @@ func TestSyncKeepsBodyOverEmptyAnswer(t *testing.T) {
 	srv := httptest.NewServer(f)
 	defer srv.Close()
 	cl := api.Anonymous(srv.URL)
-	arch, _, err := artifact.InitArch(p, "tester")
+	arch, err := artifact.New(p, "arch", "Architecture", "tester")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -948,5 +948,70 @@ func TestSyncKeepsBodyOverEmptyAnswer(t *testing.T) {
 	}
 	if r, err = Run(context.Background(), cl, p); err != nil || r.ContentUp != 0 {
 		t.Fatalf("empty file uploaded: %+v %v", r, err)
+	}
+}
+
+// GRS-147: a machine with an old checkout does not take the record back to
+// what it holds; a change made here goes up, an edited copy does not, and
+// another machine's row for the same file is adopted.
+func TestSyncArchioFromTwoMachines(t *testing.T) {
+	root := t.TempDir()
+	res, err := project.Init(root, "shop", "SH")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := res.Project
+	p.Workspace = p.ID
+	const theirs = "01a130c3-0000-7000-8000-00000000a147"
+	f := &fakeAPI{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	cl := api.Anonymous(srv.URL)
+	src := filepath.Join(root, "archio.system.md")
+	put := func(path, body string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sync := func() *Report {
+		t.Helper()
+		r, err := Run(context.Background(), cl, p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}
+	put(src, "# Old\n")
+	f.refusePrefix = "archio" // their row is already there
+	f.content = map[string][]byte{theirs: []byte("# New\n")}
+	f.queue([]api.Change{artifactRow(t, theirs, "archio", "system", "", "# New\n")})
+	sync()
+	f.refusePrefix = ""
+	all, err := artifact.List(p)
+	if err != nil || len(all) != 1 || all[0].ID != theirs || all[0].File != "shop--archio.system.md" {
+		t.Fatalf("%+v %v", all, err)
+	}
+	copyPath := all[0].Path
+	for i := 0; i < 2; i++ {
+		if r := sync(); r.ContentUp != 0 {
+			t.Fatalf("an old checkout went up: %+v", r)
+		}
+	}
+	if b, _ := os.ReadFile(copyPath); string(b) != "# New\n" {
+		t.Fatalf("copy %q", b)
+	}
+	put(copyPath, "# scribble\n")
+	if r := sync(); r.ContentUp != 0 {
+		t.Fatalf("an edited copy went up: %+v", r)
+	}
+	put(src, "# Newer\n")
+	if r := sync(); r.ContentUp != 1 {
+		t.Fatalf("a change here did not go up: %+v", r)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if string(f.content[theirs]) != "# Newer\n" {
+		t.Fatalf("the API holds %q", f.content[theirs])
 	}
 }

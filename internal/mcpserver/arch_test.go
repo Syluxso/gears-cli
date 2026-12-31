@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -11,8 +13,8 @@ import (
 	"github.com/Syluxso/gears-cli/internal/verbs"
 )
 
-// GRS-41: the arch tool and the status tool both carry arch--primary.md in
-// full; artifact_new prefix arch writes it once and refuses a second.
+// GRS-147: the arch and status tools carry the same archio file, and
+// artifact_new no longer makes an arch artifact.
 func TestArchOverMCP(t *testing.T) {
 	dir := t.TempDir()
 	res, err := project.Init(dir, "archtest", "AR")
@@ -48,21 +50,18 @@ func TestArchOverMCP(t *testing.T) {
 	if a["missing"] != true || a["hint"] == "" {
 		t.Fatalf("arch before init: %v", a)
 	}
-	r, made := call("artifact_new", map[string]any{"prefix": "arch", "title": "Whatever"})
-	if r.IsError || made["file"] != "arch--primary.md" {
-		t.Fatalf("artifact_new arch: %v %v", r.IsError, made)
+	if r, _ := call("artifact_new", map[string]any{"prefix": "arch", "title": "Whatever"}); !r.IsError {
+		t.Fatal("artifact_new arch: want a tool error")
 	}
-	if r, _ := call("artifact_new", map[string]any{"prefix": "arch", "title": "Second"}); !r.IsError {
-		t.Fatal("second arch: want a tool error")
+	if err := os.WriteFile(filepath.Join(dir, "archio.system.md"), []byte("# System\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
 	_, a = call("arch", map[string]any{})
-	body, _ := a["body"].(string)
-	if a["file"] != "arch--primary.md" || body == "" || a["missing"] != nil {
+	if a["file"] != "archio.system.md" || a["body"] != "# System\n" || a["missing"] != nil {
 		t.Fatalf("arch: %v", a)
 	}
 	_, s := call("status", map[string]any{})
-	arch, _ := s["arch"].(map[string]any)
-	if arch["file"] != "arch--primary.md" || arch["body"] != body {
+	if arch, _ := s["arch"].(map[string]any); arch["file"] != a["file"] || arch["body"] != a["body"] {
 		t.Fatalf("status arch: %v", arch)
 	}
 }

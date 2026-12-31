@@ -132,6 +132,9 @@ type RunStepOut struct {
 	Version     int      `json:"version"`
 	Notes       []string `json:"notes,omitempty"`
 	Run         *Run     `json:"run,omitempty"`
+	// Next is what to do now, as NextRun answers it (GRS-142); nil from a
+	// gears-api that does not send it, or that could not read it.
+	Next *RunNext `json:"next,omitempty"`
 }
 
 // StartRun starts a run in the workspace.

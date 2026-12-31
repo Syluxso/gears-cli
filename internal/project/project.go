@@ -404,16 +404,18 @@ A run, not you, decides the next step. With the Gears MCP tools:
    runbook_step_complete {run, evidence: [{kind, ref}]} (a session_new
    entry, commit sha, artifact, card or desk item; sync first so local
    entries and artifacts are on gears-api).
-   waitingOn system: the run does it (card moves, comments); wait, ask again.
+   waitingOn system: the run does it (card moves, comments); wait.
    waitingOn human: a person approves on the run page or the step's desk
    item; never complete or skip it. Rejected or changes requested: revise,
    then wait.
+   To wait, run gears factory wait <run> in the background: it exits when
+   the run needs you, with what to do.
 4. Repeat 2-3 until runbook_next says the run is finished.
 
 Two human gates: designing the ticket happens before any run; the audit's
 approval step is inside the run and only a person passes it.
 
-Stop hook (optional: gears hooks install, or gears init --stop-hook): when
+Stop hook (gears init adds it; gears hooks install | uninstall): when
 Claude Code is about to stop, gears runbook next --hook keeps you going
 only while a running run your label OWNS waits on you (waitingOn agent);
 its message names the step. Do it and complete it with evidence, skip it
@@ -430,9 +432,9 @@ func ensureAgentsBlock(root string, res *InitResult) error {
 	if err == nil && strings.Contains(string(existing), agentsStart) {
 		s := string(existing)
 		i, j := strings.Index(s, agentsStart), strings.Index(s, agentsEnd)
-		// GRS-89 / GRS-93: an older block (no agent loop, no Stop hook) is
+		// GRS-89 / GRS-93 / GRS-141: an older block (no factory wait) is
 		// brought up to date in place.
-		if j > i && !strings.Contains(s[i:j], "Stop hook") {
+		if j > i && !strings.Contains(s[i:j], "gears factory wait") {
 			rest := strings.TrimPrefix(s[j+len(agentsEnd):], "\n")
 			if err := os.WriteFile(path, []byte(s[:i]+agentsBlock+rest), 0o644); err != nil {
 				return err

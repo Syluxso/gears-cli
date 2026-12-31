@@ -5,6 +5,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 
@@ -16,8 +17,8 @@ import (
 	"github.com/Syluxso/gears-cli/internal/verbs"
 )
 
-// Version is set by the build (-ldflags "-X .../cli.Version=v3.0.0").
-var Version = "v3.0.0-dev"
+// Version is set by the build (-ldflags "-X .../cli.Version=v3.1.0").
+var Version = "v3.1.0"
 
 var (
 	jsonOut     bool
@@ -69,6 +70,10 @@ func loginLabelFor() string {
 // Execute runs the root command and prints any error on stderr.
 func Execute() error {
 	if err := root.Execute(); err != nil {
+		var quiet *ExitError
+		if errors.As(err, &quiet) {
+			return err // the command said what happened; only the code is left
+		}
 		if jsonOut {
 			b, _ := json.Marshal(map[string]string{"error": err.Error()})
 			fmt.Fprintln(os.Stderr, string(b))
@@ -87,6 +92,9 @@ func Execute() error {
 // restore it. sync, login, whoami and the workspace commands use ctxAny.
 func ctx() (verbs.Ctx, error) {
 	c, err := ctxAt(mustCwd())
+	if errors.Is(err, project.ErrNotBound) && stdinIsTerminal() && !jsonOut {
+		c, err = registerHere(err)
+	}
 	if err != nil {
 		return c, err
 	}

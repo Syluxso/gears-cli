@@ -24,18 +24,20 @@ import (
 
 // Prefixes in display order. "shape" files live beside these but are schemas,
 // not artifacts, so they are not listed.
-var Prefixes = []string{"arch", "adr", "story", "idea", "index", "ticket-dev", "free", "runbook"}
+// archio copies come from the repos (archio.go) and arch is deprecated
+// (GRS-147): neither is made with artifact new.
+var Prefixes = []string{"archio", "arch", "adr", "story", "idea", "index", "ticket-dev", "free", "runbook"}
 
-// ArchFile is the workspace's one architecture artifact (GRS-41): the master
-// design doc gears status always shows in full. Free-form for now (its shape
-// requires nothing); a second arch artifact is refused.
+// ArchFile was the workspace's one architecture artifact (GRS-41). It is
+// deprecated (GRS-147): archio files replace it. Nothing writes or shows it
+// any more; one that exists is kept, and synced, until a person deletes it.
 const ArchFile = "arch--primary.md"
 
 // archSlug is the only slug an arch artifact takes.
 const archSlug = "primary"
 
-// ArchStub is the body gears init and gears arch init write: a title and the
-// suggested sections as plain headings, none of them required.
+// ArchStub is the body gears init used to write. Sync still knows it, to tell
+// an untouched stub from a doc someone wrote.
 func ArchStub(title string) string {
 	if strings.TrimSpace(title) == "" {
 		title = "Architecture"
@@ -95,12 +97,15 @@ func isPrefix(p string) bool {
 // Parse splits "<prefix>--<slug>.<ext>" into its parts; ok is false for
 // files that are not artifacts (shapes, conflicts, stray files).
 func Parse(file string) (prefix, slug string, ok bool) {
+	if slug, ok := parseArchio(file); ok {
+		return ArchioPrefix, slug, true
+	}
 	i := strings.Index(file, sep)
 	if i <= 0 {
 		return "", "", false
 	}
 	prefix = file[:i]
-	if !isPrefix(prefix) {
+	if !isPrefix(prefix) || prefix == ArchioPrefix {
 		return "", "", false
 	}
 	rest := file[i+len(sep):]
@@ -131,6 +136,9 @@ func NewFor(p *project.Project, projectID, prefix, title, agent string) (*Artifa
 	}
 	if !isPrefix(prefix) {
 		return nil, fmt.Errorf("unknown prefix %q; one of %s", prefix, strings.Join(Prefixes, ", "))
+	}
+	if prefix == ArchioPrefix {
+		return nil, fmt.Errorf("archio files are written in their repo (gears archio init, gears archio draft) and copied here by themselves")
 	}
 	if prefix == "runbook" {
 		return nil, fmt.Errorf("runbooks are authored with: gears runbook new %q", title)
@@ -453,9 +461,14 @@ type Change struct {
 //   - row, no file: regenerate the file from the shape seed and row metadata
 //   - file, no row: adopt it (new row), validate, flag
 //   - both, hash differs: file wins; update title/status/hash/shape result
+//   - archio copies follow the file in the repo instead (importArchio)
 //
 // It is safe to run at any time and is run by list and status.
 func Reconcile(p *project.Project) ([]Change, error) {
+	changes, err := importArchio(p)
+	if err != nil {
+		return nil, err
+	}
 	entries, _ := os.ReadDir(p.ArtifactsDir())
 	onDisk := map[string]bool{}
 	for _, e := range entries {
@@ -484,17 +497,22 @@ func Reconcile(p *project.Project) ([]Change, error) {
 		return nil, err
 	}
 
-	var changes []Change
 	seen := map[string]bool{}
 	for _, a := range rows {
 		seen[a.File] = true
+		if a.Prefix == ArchioPrefix || (a.Prefix == "arch" && !onDisk[a.File]) {
+			// An archio copy is not edited here, and neither it nor the
+			// deprecated arch doc is ever made up from a seed.
+			if a.FilePresent != onDisk[a.File] {
+				_, _ = db.Exec(`UPDATE artifacts SET file_present = ? WHERE id = ?`, b2i(onDisk[a.File]), a.ID)
+			}
+			continue
+		}
 		if !onDisk[a.File] {
 			// Regenerate from the shape seed and what the row knows.
 			s := set[a.Prefix]
 			body := ""
-			if a.Prefix == "arch" {
-				body = ArchStub(a.Title)
-			} else if s != nil && a.Prefix != "runbook" {
+			if s != nil && a.Prefix != "runbook" {
 				front := map[string]string{"title": a.Title, "status": a.Status, "date": a.CreatedAt.Format("2006-01-02")}
 				wanted := map[string]string{}
 				for _, k := range s.FrontMatter {
@@ -550,6 +568,9 @@ func Reconcile(p *project.Project) ([]Change, error) {
 			continue
 		}
 		prefix, slug, _ := Parse(file)
+		if prefix == ArchioPrefix {
+			continue // a stray copy: only a repo's file makes a row
+		}
 		path := filepath.Join(p.ArtifactsDir(), file)
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -596,6 +617,9 @@ func Validate(p *project.Project, a Artifact) []string {
 }
 
 func validate(set shape.Set, prefix, body string) []string {
+	if prefix == ArchioPrefix {
+		return nil // gears archio health checks these, in the repo
+	}
 	if prefix == "runbook" {
 		if strings.TrimSpace(body) == "" {
 			return []string{"empty runbook"}
@@ -628,39 +652,6 @@ func archTaken(p *project.Project) error {
 		return fmt.Errorf("%s already exists; there is one per workspace: edit it with gears arch edit", ArchFile)
 	}
 	return nil
-}
-
-// InitArch writes the stub arch--primary.md unless the workspace already has
-// an arch artifact. It never overwrites: created is false when one exists.
-func InitArch(p *project.Project, agent string) (a *Artifact, created bool, err error) {
-	list, err := List(p)
-	if err != nil {
-		return nil, false, err
-	}
-	for i := range list {
-		if list[i].Prefix == "arch" {
-			return &list[i], false, nil
-		}
-	}
-	a, err = NewFor(p, "", "arch", "Architecture", agent)
-	if err != nil {
-		return nil, false, err
-	}
-	return a, true, nil
-}
-
-// Arch reads the workspace's architecture artifact, arch--primary.md. ok is
-// false when there is none.
-func Arch(p *project.Project) (path, body string, ok bool, err error) {
-	path = filepath.Join(p.ArtifactsDir(), ArchFile)
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return path, "", false, nil
-	}
-	if err != nil {
-		return path, "", false, err
-	}
-	return path, strings.ReplaceAll(string(data), "\r\n", "\n"), true, nil
 }
 
 func nextADRNumber(p *project.Project) (int, error) {
